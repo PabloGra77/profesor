@@ -1,0 +1,280 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Blog del Profesor</title>
+  <style>
+    :root { color-scheme: light dark; }
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: system-ui, -apple-system, Segoe UI, Roboto, Ubuntu, Cantarell, Noto Sans, Helvetica, Arial, "Apple Color Emoji", "Segoe UI Emoji"; background: #0f0f12; color: #ebedf0; }
+    header { position: sticky; top: 0; z-index: 10; background: #15161a; border-bottom: 1px solid #2a2d35; }
+    .wrap { max-width: 1000px; margin: 0 auto; padding: 20px; }
+    .brand { display: flex; align-items: center; gap: 12px; }
+    .brand h1 { margin: 0; font-size: 20px; }
+    .brand .badge { font-size: 12px; padding: 2px 8px; border: 1px solid #2a2d35; border-radius: 999px; }
+    main { display: grid; grid-template-columns: 1fr; gap: 24px; }
+    @media (min-width: 960px) { main { grid-template-columns: 380px 1fr; } }
+    section { background: #15161a; border: 1px solid #2a2d35; border-radius: 12px; }
+    section .section-title { padding: 16px 20px; border-bottom: 1px solid #2a2d35; font-weight: 600; }
+    form { display: grid; gap: 12px; padding: 20px; }
+    label { font-size: 13px; opacity: 0.9; }
+    input[type="text"], textarea { width: 100%; background: #0f0f12; border: 1px solid #2a2d35; border-radius: 8px; color: inherit; padding: 10px 12px; font-size: 14px; }
+    textarea { min-height: 120px; resize: vertical; }
+    input[type="file"] { width: 100%; }
+    .hint { font-size: 12px; opacity: 0.7; }
+    .actions { display: flex; gap: 10px; justify-content: flex-end; }
+    button { appearance: none; border: 1px solid #2a2d35; background: #2a2d35; color: #fff; border-radius: 8px; padding: 10px 14px; font-weight: 600; cursor: pointer; }
+    button.secondary { background: transparent; }
+    .post-list { display: grid; gap: 16px; padding: 20px; }
+    .post { display: grid; gap: 12px; border: 1px solid #2a2d35; border-radius: 12px; padding: 16px; background: #101317; }
+    .post-header { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+    .post-title { font-size: 16px; font-weight: 600; margin: 0; }
+    .post-date { font-size: 12px; opacity: 0.7; }
+    .post-desc { margin: 0; white-space: pre-wrap; }
+    .attachments { display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); }
+    .att { display: grid; gap: 8px; border: 1px solid #2a2d35; border-radius: 10px; overflow: hidden; background: #0f0f12; }
+    .att .meta { padding: 10px 12px; font-size: 12px; display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+    .att .meta a { color: #9ec3ff; text-decoration: none; }
+    .att img { width: 100%; height: 180px; object-fit: cover; background: #0b0d10; }
+    .att iframe { width: 100%; height: 260px; border: none; background: #0b0d10; }
+    .empty { padding: 20px; opacity: 0.7; font-size: 14px; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="wrap brand">
+      <h1>Blog del Profesor</h1>
+      <span class="badge">Local</span>
+    </div>
+  </header>
+  <div class="wrap">
+    <main>
+      <section>
+        <div class="section-title">Nueva publicación</div>
+        <form id="publishForm">
+          <div>
+            <label for="title">Título</label>
+            <input id="title" name="title" type="text" required placeholder="Ej.: Proyecto de aula, Unidad 3">
+          </div>
+          <div>
+            <label for="desc">Descripción</label>
+            <textarea id="desc" name="desc" placeholder="Notas, objetivos, resumen"></textarea>
+          </div>
+          <div>
+            <label for="files">Adjuntos</label>
+            <input id="files" name="files" type="file" multiple accept="image/*,application/pdf,application/vnd.ms-powerpoint,application/vnd.openxmlformats-officedocument.presentationml.presentation">
+            <div class="hint">Imágenes y PDFs se previsualizan. PPT/PPTX se descargan.</div>
+          </div>
+          <div class="actions">
+            <button type="reset" class="secondary">Limpiar</button>
+            <button type="submit">Publicar</button>
+          </div>
+        </form>
+      </section>
+      <section>
+        <div class="section-title">Publicaciones</div>
+        <div id="postList" class="post-list"></div>
+      </section>
+    </main>
+  </div>
+  <script>
+    let db
+    function openDB() {
+      return new Promise((resolve, reject) => {
+        const req = indexedDB.open('profesor_blog', 1)
+        req.onupgradeneeded = e => {
+          const d = e.target.result
+          if (!d.objectStoreNames.contains('posts')) {
+            const ps = d.createObjectStore('posts', { keyPath: 'id', autoIncrement: true })
+            ps.createIndex('createdAt', 'createdAt')
+          }
+          if (!d.objectStoreNames.contains('files')) {
+            d.createObjectStore('files', { keyPath: 'id', autoIncrement: true })
+          }
+        }
+        req.onsuccess = () => resolve(req.result)
+        req.onerror = () => reject(req.error)
+      })
+    }
+    function tx(store, mode) { return db.transaction(store, mode).objectStore(store) }
+    function put(store, value) {
+      return new Promise((resolve, reject) => {
+        const r = tx(store, 'readwrite').put(value)
+        r.onsuccess = () => resolve(r.result)
+        r.onerror = () => reject(r.error)
+      })
+    }
+    function get(store, key) {
+      return new Promise((resolve, reject) => {
+        const r = tx(store, 'readonly').get(key)
+        r.onsuccess = () => resolve(r.result)
+        r.onerror = () => reject(r.error)
+      })
+    }
+    function getAll(store) {
+      return new Promise((resolve, reject) => {
+        const r = tx(store, 'readonly').getAll()
+        r.onsuccess = () => resolve(r.result)
+        r.onerror = () => reject(r.error)
+      })
+    }
+    function del(store, key) {
+      return new Promise((resolve, reject) => {
+        const r = tx(store, 'readwrite').delete(key)
+        r.onsuccess = () => resolve()
+        r.onerror = () => reject(r.error)
+      })
+    }
+    async function addFiles(fs) {
+      const ids = []
+      for (const f of fs) {
+        const blob = await f.arrayBuffer().then(b => new Blob([b], { type: f.type }))
+        const id = await put('files', { name: f.name, type: f.type, createdAt: Date.now(), blob })
+        ids.push(id)
+      }
+      return ids
+    }
+    async function addPost(title, desc, fileIds) {
+      return put('posts', { title, desc, attachments: fileIds, createdAt: Date.now() })
+    }
+    async function removePost(id) {
+      const p = await get('posts', id)
+      if (p && Array.isArray(p.attachments)) {
+        for (const fid of p.attachments) { try { await del('files', fid) } catch (e) {} }
+      }
+      await del('posts', id)
+    }
+    async function listPosts() {
+      const posts = await getAll('posts')
+      posts.sort((a,b) => b.createdAt - a.createdAt)
+      return posts
+    }
+    async function getFiles(ids) {
+      const out = []
+      for (const id of ids || []) { out.push(await get('files', id)) }
+      return out
+    }
+    function fmtDate(ts) {
+      const d = new Date(ts)
+      return d.toLocaleString()
+    }
+    function clear(el) { while (el.firstChild) el.removeChild(el.firstChild) }
+    async function render() {
+      const listEl = document.getElementById('postList')
+      clear(listEl)
+      const posts = await listPosts()
+      if (!posts.length) {
+        const e = document.createElement('div')
+        e.className = 'empty'
+        e.textContent = 'Sin publicaciones todavía.'
+        listEl.appendChild(e)
+        return
+      }
+      for (const p of posts) {
+        const post = document.createElement('div')
+        post.className = 'post'
+        const head = document.createElement('div')
+        head.className = 'post-header'
+        const title = document.createElement('h2')
+        title.className = 'post-title'
+        title.textContent = p.title || 'Sin título'
+        const date = document.createElement('div')
+        date.className = 'post-date'
+        date.textContent = fmtDate(p.createdAt)
+        head.appendChild(title)
+        head.appendChild(date)
+        post.appendChild(head)
+        if (p.desc) {
+          const d = document.createElement('p')
+          d.className = 'post-desc'
+          d.textContent = p.desc
+          post.appendChild(d)
+        }
+        const files = await getFiles(p.attachments)
+        if (files.length) {
+          const grid = document.createElement('div')
+          grid.className = 'attachments'
+          for (const f of files) {
+            const att = document.createElement('div')
+            att.className = 'att'
+            if (f && f.type && f.type.startsWith('image/')) {
+              const url = URL.createObjectURL(f.blob)
+              const img = document.createElement('img')
+              img.src = url
+              att.appendChild(img)
+              const meta = document.createElement('div')
+              meta.className = 'meta'
+              const name = document.createElement('div')
+              name.textContent = f.name
+              const a = document.createElement('a')
+              a.href = url
+              a.download = f.name
+              a.textContent = 'Descargar'
+              meta.appendChild(name)
+              meta.appendChild(a)
+              att.appendChild(meta)
+            } else if (f && f.type === 'application/pdf') {
+              const url = URL.createObjectURL(f.blob)
+              const pdf = document.createElement('iframe')
+              pdf.src = url
+              att.appendChild(pdf)
+              const meta = document.createElement('div')
+              meta.className = 'meta'
+              const name = document.createElement('div')
+              name.textContent = f.name
+              const a = document.createElement('a')
+              a.href = url
+              a.download = f.name
+              a.textContent = 'Descargar PDF'
+              meta.appendChild(name)
+              meta.appendChild(a)
+              att.appendChild(meta)
+            } else if (f) {
+              const url = URL.createObjectURL(f.blob)
+              const meta = document.createElement('div')
+              meta.className = 'meta'
+              const name = document.createElement('div')
+              name.textContent = f.name
+              const a = document.createElement('a')
+              a.href = url
+              a.download = f.name
+              a.textContent = 'Descargar archivo'
+              meta.appendChild(name)
+              meta.appendChild(a)
+              att.appendChild(meta)
+            }
+            grid.appendChild(att)
+          }
+          post.appendChild(grid)
+        }
+        const actions = document.createElement('div')
+        actions.className = 'actions'
+        const delBtn = document.createElement('button')
+        delBtn.className = 'secondary'
+        delBtn.textContent = 'Eliminar publicación'
+        delBtn.addEventListener('click', async () => { await removePost(p.id); await render() })
+        actions.appendChild(delBtn)
+        post.appendChild(actions)
+        listEl.appendChild(post)
+      }
+    }
+    async function init() {
+      db = await openDB()
+      const form = document.getElementById('publishForm')
+      form.addEventListener('submit', async e => {
+        e.preventDefault()
+        const title = document.getElementById('title').value.trim()
+        const desc = document.getElementById('desc').value.trim()
+        const files = Array.from(document.getElementById('files').files || [])
+        const ids = files.length ? await addFiles(files) : []
+        await addPost(title, desc, ids)
+        form.reset()
+        await render()
+      })
+      await render()
+    }
+    window.addEventListener('DOMContentLoaded', init)
+  </script>
+</body>
+</html>
