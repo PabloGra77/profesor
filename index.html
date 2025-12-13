@@ -43,14 +43,66 @@
 </head>
 <body>
   <header>
-    <div class="wrap brand">
-      <h1>Blog del Profesor</h1>
-      <span class="badge">Local</span>
+    <div class="wrap brand" style="justify-content: space-between;">
+      <div style="display:flex;align-items:center;gap:12px;">
+        <h1>Blog del Profesor</h1>
+        <span class="badge" id="modeBadge">Visitante</span>
+      </div>
+      <div>
+        <button id="adminToggle" class="secondary">Entrar admin</button>
+      </div>
     </div>
   </header>
   <div class="wrap">
     <main>
       <section>
+        <div class="section-title">Perfil del profesor</div>
+        <div id="profileView" style="padding:20px; display:grid; grid-template-columns: 100px 1fr; gap:16px; align-items:center;">
+          <div id="avatar" style="width:100px;height:100px;border-radius:50%;border:1px solid #2a2d35;background:#0f0f12;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:28px;">P</div>
+          <div style="display:grid;gap:6px;">
+            <div id="profName" style="font-size:18px;font-weight:600;">Profesor</div>
+            <div id="profRole" style="opacity:0.8;">Docente</div>
+            <div id="profBio" style="opacity:0.8;white-space:pre-wrap;"></div>
+            <div id="profContact" style="display:flex;gap:12px;opacity:0.8;"></div>
+          </div>
+        </div>
+      </section>
+      <section id="profileEditSection" style="display:none;">
+        <div class="section-title">Editar perfil</div>
+        <form id="profileForm" style="padding:20px;display:grid;gap:12px;">
+          <div>
+            <label for="pf_name">Nombre</label>
+            <input id="pf_name" type="text" placeholder="Nombre completo">
+          </div>
+          <div>
+            <label for="pf_role">Cargo</label>
+            <input id="pf_role" type="text" placeholder="Ej.: Profesor de Matemáticas">
+          </div>
+          <div>
+            <label for="pf_bio">Descripción</label>
+            <textarea id="pf_bio" placeholder="Perfil, experiencia, intereses"></textarea>
+          </div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
+            <div>
+              <label for="pf_email">Email</label>
+              <input id="pf_email" type="text" placeholder="correo@ejemplo.com">
+            </div>
+            <div>
+              <label for="pf_phone">Teléfono</label>
+              <input id="pf_phone" type="text" placeholder="+34 600 000 000">
+            </div>
+          </div>
+          <div>
+            <label for="pf_photo">Foto de perfil</label>
+            <input id="pf_photo" type="file" accept="image/*">
+          </div>
+          <div class="actions">
+            <button type="reset" class="secondary">Limpiar</button>
+            <button type="submit">Guardar perfil</button>
+          </div>
+        </form>
+      </section>
+      <section id="publishSection" style="display:none;">
         <div class="section-title">Nueva publicación</div>
         <form id="publishForm">
           <div>
@@ -80,9 +132,10 @@
   </div>
   <script>
     let db
+    let adminMode = false
     function openDB() {
       return new Promise((resolve, reject) => {
-        const req = indexedDB.open('profesor_blog', 1)
+        const req = indexedDB.open('profesor_blog', 2)
         req.onupgradeneeded = e => {
           const d = e.target.result
           if (!d.objectStoreNames.contains('posts')) {
@@ -91,6 +144,9 @@
           }
           if (!d.objectStoreNames.contains('files')) {
             d.createObjectStore('files', { keyPath: 'id', autoIncrement: true })
+          }
+          if (!d.objectStoreNames.contains('profile')) {
+            d.createObjectStore('profile', { keyPath: 'id' })
           }
         }
         req.onsuccess = () => resolve(req.result)
@@ -138,6 +194,13 @@
     async function addPost(title, desc, fileIds) {
       return put('posts', { title, desc, attachments: fileIds, createdAt: Date.now() })
     }
+    async function saveProfile(data) {
+      return put('profile', Object.assign({ id: 'main' }, data))
+    }
+    async function getProfile() {
+      const p = await get('profile', 'main')
+      return p || { name: 'Profesor', role: 'Docente', bio: '', email: '', phone: '', photo: null }
+    }
     async function removePost(id) {
       const p = await get('posts', id)
       if (p && Array.isArray(p.attachments)) {
@@ -160,6 +223,48 @@
       return d.toLocaleString()
     }
     function clear(el) { while (el.firstChild) el.removeChild(el.firstChild) }
+    function updateAdminUI() {
+      const badge = document.getElementById('modeBadge')
+      const btn = document.getElementById('adminToggle')
+      const pub = document.getElementById('publishSection')
+      const profEdit = document.getElementById('profileEditSection')
+      badge.textContent = adminMode ? 'Admin' : 'Visitante'
+      btn.textContent = adminMode ? 'Salir admin' : 'Entrar admin'
+      pub.style.display = adminMode ? 'block' : 'none'
+      profEdit.style.display = adminMode ? 'block' : 'none'
+    }
+    async function renderProfile() {
+      const p = await getProfile()
+      const avatar = document.getElementById('avatar')
+      const nameEl = document.getElementById('profName')
+      const roleEl = document.getElementById('profRole')
+      const bioEl = document.getElementById('profBio')
+      const contactEl = document.getElementById('profContact')
+      nameEl.textContent = p.name || 'Profesor'
+      roleEl.textContent = p.role || ''
+      bioEl.textContent = p.bio || ''
+      contactEl.innerHTML = ''
+      if (p.email) { const a = document.createElement('a'); a.href = 'mailto:' + p.email; a.textContent = p.email; a.style.color = '#9ec3ff'; a.style.textDecoration = 'none'; contactEl.appendChild(a) }
+      if (p.phone) { const s = document.createElement('div'); s.textContent = p.phone; contactEl.appendChild(s) }
+      if (p.photo) {
+        const url = URL.createObjectURL(p.photo)
+        avatar.style.backgroundImage = 'url(' + url + ')'
+        avatar.style.backgroundSize = 'cover'
+        avatar.style.backgroundPosition = 'center'
+        avatar.textContent = ''
+      } else {
+        avatar.style.backgroundImage = ''
+        const initials = (p.name || 'P').trim().charAt(0).toUpperCase()
+        avatar.textContent = initials
+      }
+      const pf = document.getElementById('profileForm')
+      document.getElementById('pf_name').value = p.name || ''
+      document.getElementById('pf_role').value = p.role || ''
+      document.getElementById('pf_bio').value = p.bio || ''
+      document.getElementById('pf_email').value = p.email || ''
+      document.getElementById('pf_phone').value = p.phone || ''
+      pf.reset
+    }
     async function render() {
       const listEl = document.getElementById('postList')
       clear(listEl)
@@ -248,19 +353,26 @@
           }
           post.appendChild(grid)
         }
-        const actions = document.createElement('div')
-        actions.className = 'actions'
-        const delBtn = document.createElement('button')
-        delBtn.className = 'secondary'
-        delBtn.textContent = 'Eliminar publicación'
-        delBtn.addEventListener('click', async () => { await removePost(p.id); await render() })
-        actions.appendChild(delBtn)
-        post.appendChild(actions)
+        if (adminMode) {
+          const actions = document.createElement('div')
+          actions.className = 'actions'
+          const delBtn = document.createElement('button')
+          delBtn.className = 'secondary'
+          delBtn.textContent = 'Eliminar publicación'
+          delBtn.addEventListener('click', async () => { await removePost(p.id); await render() })
+          actions.appendChild(delBtn)
+          post.appendChild(actions)
+        }
         listEl.appendChild(post)
       }
     }
     async function init() {
       db = await openDB()
+      adminMode = localStorage.getItem('adminMode') === 'true'
+      updateAdminUI()
+      await renderProfile()
+      const adminBtn = document.getElementById('adminToggle')
+      adminBtn.addEventListener('click', () => { adminMode = !adminMode; localStorage.setItem('adminMode', adminMode ? 'true' : 'false'); updateAdminUI(); render() })
       const form = document.getElementById('publishForm')
       form.addEventListener('submit', async e => {
         e.preventDefault()
@@ -271,6 +383,20 @@
         await addPost(title, desc, ids)
         form.reset()
         await render()
+      })
+      const pf = document.getElementById('profileForm')
+      pf.addEventListener('submit', async e => {
+        e.preventDefault()
+        const name = document.getElementById('pf_name').value.trim()
+        const role = document.getElementById('pf_role').value.trim()
+        const bio = document.getElementById('pf_bio').value.trim()
+        const email = document.getElementById('pf_email').value.trim()
+        const phone = document.getElementById('pf_phone').value.trim()
+        const file = document.getElementById('pf_photo').files[0]
+        const photo = file ? await file.arrayBuffer().then(b => new Blob([b], { type: file.type })) : null
+        await saveProfile({ name, role, bio, email, phone, photo })
+        document.getElementById('pf_photo').value = ''
+        await renderProfile()
       })
       await render()
     }
