@@ -5,9 +5,10 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Blog del Profesor</title>
   <style>
-    :root { color-scheme: light dark; }
+    :root { color-scheme: light dark; --accent: #9ec3ff; --bg-image: none; }
     * { box-sizing: border-box; }
-    body { margin: 0; font-family: system-ui, -apple-system, Segoe UI, Roboto, Ubuntu, Cantarell, Noto Sans, Helvetica, Arial, "Apple Color Emoji", "Segoe UI Emoji"; background: #0f0f12; color: #ebedf0; }
+    body { margin: 0; font-family: system-ui, -apple-system, Segoe UI, Roboto, Ubuntu, Cantarell, Noto Sans, Helvetica, Arial, "Apple Color Emoji", "Segoe UI Emoji"; background: #0f0f12; color: #ebedf0; position: relative; }
+    body::before { content: ""; position: fixed; inset: 0; background: center/cover no-repeat; background-image: var(--bg-image); filter: blur(10px) saturate(110%); opacity: 0.18; pointer-events: none; z-index: -1; }
     header { position: sticky; top: 0; z-index: 10; background: #15161a; border-bottom: 1px solid #2a2d35; }
     .wrap { max-width: 1000px; margin: 0 auto; padding: 20px; }
     .brand { display: flex; align-items: center; gap: 12px; }
@@ -48,6 +49,7 @@
     .chip { display: inline-flex; align-items: center; gap: 6px; border: 1px solid #2a2d35; border-radius: 999px; padding: 6px 10px; font-size: 12px; cursor: pointer; user-select: none; }
     .chip.selected { background: #2a2d35; }
     .chip .x { opacity: 0.7; }
+    .accent-link { color: var(--accent); text-decoration: none; }
     @media (max-width: 600px) {
       .wrap { padding: 12px; }
       .brand h1 { font-size: 18px; }
@@ -122,6 +124,18 @@
           <div>
             <label for="pf_photo">Foto de perfil</label>
             <input id="pf_photo" type="file" accept="image/*">
+          </div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
+            <div>
+              <label for="pf_bg">Imagen de fondo</label>
+              <input id="pf_bg" type="file" accept="image/*">
+              <div class="hint">Sube una imagen para el fondo del sitio.</div>
+            </div>
+            <div>
+              <label for="pf_accent">Color de acento</label>
+              <input id="pf_accent" type="color" value="#9ec3ff">
+              <div class="hint">Personaliza el color de enlaces y detalles.</div>
+            </div>
           </div>
           <div class="actions">
             <button type="reset" class="secondary">Limpiar</button>
@@ -285,6 +299,17 @@
         r.onerror = () => reject(r.error)
       })
     }
+    async function applyTheme() {
+      const accent = await getSetting('theme_accent')
+      if (accent) { document.documentElement.style.setProperty('--accent', accent) }
+      const bg = await getSetting('theme_bg')
+      if (bg) {
+        const url = URL.createObjectURL(bg)
+        document.documentElement.style.setProperty('--bg-image', 'url(' + url + ')')
+      } else {
+        document.documentElement.style.setProperty('--bg-image', 'none')
+      }
+    }
     function del(store, key) {
       return new Promise((resolve, reject) => {
         const r = tx(store, 'readwrite').delete(key)
@@ -414,11 +439,12 @@
       const roleEl = document.getElementById('profRole')
       const bioEl = document.getElementById('profBio')
       const contactEl = document.getElementById('profContact')
+      const accent = await getSetting('theme_accent')
       nameEl.textContent = p.name || 'Profesor'
       roleEl.textContent = p.role || ''
       bioEl.textContent = p.bio || ''
       contactEl.innerHTML = ''
-      if (p.email) { const a = document.createElement('a'); a.href = 'mailto:' + p.email; a.textContent = p.email; a.style.color = '#9ec3ff'; a.style.textDecoration = 'none'; contactEl.appendChild(a) }
+      if (p.email) { const a = document.createElement('a'); a.href = 'mailto:' + p.email; a.textContent = p.email; a.className = 'accent-link'; if (accent) a.style.color = accent; contactEl.appendChild(a) }
       if (p.phone) { const s = document.createElement('div'); s.textContent = p.phone; contactEl.appendChild(s) }
       if (p.photo) {
         const url = URL.createObjectURL(p.photo)
@@ -722,6 +748,7 @@
     async function init() {
       db = await openDB()
       await ensureAdminPassword()
+      await applyTheme()
       adminMode = localStorage.getItem('adminMode') === 'true'
       updateAdminUI()
       await renderProfile()
@@ -786,8 +813,14 @@
         const phone = document.getElementById('pf_phone').value.trim()
         const file = document.getElementById('pf_photo').files[0]
         const photo = file ? await file.arrayBuffer().then(b => new Blob([b], { type: file.type })) : null
+        const bgFile = document.getElementById('pf_bg').files[0]
+        const accent = document.getElementById('pf_accent').value.trim()
+        const bgBlob = bgFile ? await bgFile.arrayBuffer().then(b => new Blob([b], { type: bgFile.type })) : null
         await saveProfile({ name, role, bio, email, phone, photo })
         document.getElementById('pf_photo').value = ''
+        if (bgBlob) { await setSetting('theme_bg', bgBlob); document.getElementById('pf_bg').value = '' }
+        if (accent) { await setSetting('theme_accent', accent) }
+        await applyTheme()
         await renderProfile()
       })
       const passInputCurr = document.createElement('input')
