@@ -39,6 +39,11 @@
     .att img { width: 100%; height: 180px; object-fit: cover; background: #0b0d10; }
     .att iframe { width: 100%; height: 260px; border: none; background: #0b0d10; }
     .empty { padding: 20px; opacity: 0.7; font-size: 14px; }
+    .modal-backdrop { position: fixed; inset: 0; background: rgba(0,0,0,0.6); display: none; align-items: center; justify-content: center; }
+    .modal { width: 420px; max-width: calc(100% - 40px); background: #15161a; border: 1px solid #2a2d35; border-radius: 12px; }
+    .modal .section-title { border-radius: 12px 12px 0 0; }
+    .modal .content { padding: 20px; display: grid; gap: 12px; }
+    .error { color: #ff8a8a; font-size: 12px; min-height: 16px; }
   </style>
 </head>
 <body>
@@ -115,8 +120,13 @@
           </div>
           <div>
             <label for="files">Adjuntos</label>
-            <input id="files" name="files" type="file" multiple accept="image/*,application/pdf,application/vnd.ms-powerpoint,application/vnd.openxmlformats-officedocument.presentationml.presentation">
-            <div class="hint">Imágenes y PDFs se previsualizan. PPT/PPTX se descargan.</div>
+            <input id="files" name="files" type="file" multiple accept="image/*,application/pdf">
+            <div class="hint">Solo imágenes y PDF se suben aquí.</div>
+          </div>
+          <div>
+            <label for="pptUrl">Presentación PowerPoint (URL pública)</label>
+            <input id="pptUrl" type="text" placeholder="Pegue enlace público de OneDrive/Drive/Dropbox a .ppt/.pptx">
+            <div class="hint">Se proyecta usando Office Viewer.</div>
           </div>
           <div class="actions">
             <button type="reset" class="secondary">Limpiar</button>
@@ -130,12 +140,28 @@
       </section>
     </main>
   </div>
+  <div id="adminModal" class="modal-backdrop">
+    <div class="modal">
+      <div class="section-title">Acceso administrador</div>
+      <div class="content">
+        <div>
+          <label for="adminPassInput">Contraseña</label>
+          <input id="adminPassInput" type="password" placeholder="Ingrese contraseña">
+        </div>
+        <div id="adminError" class="error"></div>
+        <div class="actions">
+          <button id="adminCancel" class="secondary">Cancelar</button>
+          <button id="adminEnter">Entrar</button>
+        </div>
+      </div>
+    </div>
+  </div>
   <script>
     let db
     let adminMode = false
     function openDB() {
       return new Promise((resolve, reject) => {
-        const req = indexedDB.open('profesor_blog', 2)
+        const req = indexedDB.open('profesor_blog', 3)
         req.onupgradeneeded = e => {
           const d = e.target.result
           if (!d.objectStoreNames.contains('posts')) {
@@ -147,6 +173,9 @@
           }
           if (!d.objectStoreNames.contains('profile')) {
             d.createObjectStore('profile', { keyPath: 'id' })
+          }
+          if (!d.objectStoreNames.contains('settings')) {
+            d.createObjectStore('settings', { keyPath: 'key' })
           }
         }
         req.onsuccess = () => resolve(req.result)
@@ -182,6 +211,20 @@
         r.onerror = () => reject(r.error)
       })
     }
+    function setSetting(key, value) {
+      return new Promise((resolve, reject) => {
+        const r = tx('settings', 'readwrite').put({ key, value })
+        r.onsuccess = () => resolve()
+        r.onerror = () => reject(r.error)
+      })
+    }
+    function getSetting(key) {
+      return new Promise((resolve, reject) => {
+        const r = tx('settings', 'readonly').get(key)
+        r.onsuccess = () => resolve(r.result ? r.result.value : null)
+        r.onerror = () => reject(r.error)
+      })
+    }
     async function addFiles(fs) {
       const ids = []
       for (const f of fs) {
@@ -192,7 +235,8 @@
       return ids
     }
     async function addPost(title, desc, fileIds) {
-      return put('posts', { title, desc, attachments: fileIds, createdAt: Date.now() })
+      const pptUrl = document.getElementById('pptUrl').value.trim()
+      return put('posts', { title, desc, attachments: fileIds, pptUrl: pptUrl || null, createdAt: Date.now() })
     }
     async function saveProfile(data) {
       return put('profile', Object.assign({ id: 'main' }, data))
@@ -200,6 +244,24 @@
     async function getProfile() {
       const p = await get('profile', 'main')
       return p || { name: 'Profesor', role: 'Docente', bio: '', email: '', phone: '', photo: null }
+    }
+    async function hash(str) {
+      const enc = new TextEncoder().encode(str)
+      const buf = await crypto.subtle.digest('SHA-256', enc)
+      const arr = Array.from(new Uint8Array(buf))
+      return arr.map(b => b.toString(16).padStart(2, '0')).join('')
+    }
+    async function ensureAdminPassword() {
+      const h = await getSetting('admin_hash')
+      if (!h) {
+        const def = await hash('admin123')
+        await setSetting('admin_hash', def)
+      }
+    }
+    async function verifyAdminPassword(pw) {
+      const h = await getSetting('admin_hash')
+      const hh = await hash(pw)
+      return h && h === hh
     }
     async function removePost(id) {
       const p = await get('posts', id)
@@ -335,23 +397,29 @@
               meta.appendChild(name)
               meta.appendChild(a)
               att.appendChild(meta)
-            } else if (f) {
-              const url = URL.createObjectURL(f.blob)
-              const meta = document.createElement('div')
-              meta.className = 'meta'
-              const name = document.createElement('div')
-              name.textContent = f.name
-              const a = document.createElement('a')
-              a.href = url
-              a.download = f.name
-              a.textContent = 'Descargar archivo'
-              meta.appendChild(name)
-              meta.appendChild(a)
-              att.appendChild(meta)
             }
             grid.appendChild(att)
           }
           post.appendChild(grid)
+        }
+        if (p.pptUrl) {
+          const att = document.createElement('div')
+          att.className = 'att'
+          const iframe = document.createElement('iframe')
+          iframe.src = 'https://view.officeapps.live.com/op/embed.aspx?src=' + encodeURIComponent(p.pptUrl)
+          att.appendChild(iframe)
+          const meta = document.createElement('div')
+          meta.className = 'meta'
+          const name = document.createElement('div')
+          name.textContent = 'Presentación PowerPoint'
+          const a = document.createElement('a')
+          a.href = p.pptUrl
+          a.target = '_blank'
+          a.textContent = 'Abrir original'
+          meta.appendChild(name)
+          meta.appendChild(a)
+          att.appendChild(meta)
+          post.appendChild(att)
         }
         if (adminMode) {
           const actions = document.createElement('div')
@@ -368,11 +436,36 @@
     }
     async function init() {
       db = await openDB()
+      await ensureAdminPassword()
       adminMode = localStorage.getItem('adminMode') === 'true'
       updateAdminUI()
       await renderProfile()
       const adminBtn = document.getElementById('adminToggle')
-      adminBtn.addEventListener('click', () => { adminMode = !adminMode; localStorage.setItem('adminMode', adminMode ? 'true' : 'false'); updateAdminUI(); render() })
+      adminBtn.addEventListener('click', async () => {
+        if (!adminMode) {
+          const modal = document.getElementById('adminModal')
+          const enter = document.getElementById('adminEnter')
+          const cancel = document.getElementById('adminCancel')
+          const input = document.getElementById('adminPassInput')
+          const err = document.getElementById('adminError')
+          err.textContent = ''
+          input.value = ''
+          modal.style.display = 'flex'
+          function close() { modal.style.display = 'none'; enter.removeEventListener('click', onEnter); cancel.removeEventListener('click', onCancel) }
+          function onCancel() { close() }
+          async function onEnter() {
+            const ok = await verifyAdminPassword(input.value)
+            if (ok) { close(); adminMode = true; localStorage.setItem('adminMode','true'); updateAdminUI(); render() } else { err.textContent = 'Contraseña incorrecta' }
+          }
+          enter.addEventListener('click', onEnter)
+          cancel.addEventListener('click', onCancel)
+        } else {
+          adminMode = false
+          localStorage.setItem('adminMode','false')
+          updateAdminUI()
+          render()
+        }
+      })
       const form = document.getElementById('publishForm')
       form.addEventListener('submit', async e => {
         e.preventDefault()
@@ -397,6 +490,38 @@
         await saveProfile({ name, role, bio, email, phone, photo })
         document.getElementById('pf_photo').value = ''
         await renderProfile()
+      })
+      const passInputCurr = document.createElement('input')
+      passInputCurr.type = 'password'
+      passInputCurr.id = 'pf_curr'
+      passInputCurr.placeholder = 'Contraseña actual'
+      const passInputNew = document.createElement('input')
+      passInputNew.type = 'password'
+      passInputNew.id = 'pf_new'
+      passInputNew.placeholder = 'Nueva contraseña'
+      const passActions = document.createElement('div')
+      passActions.className = 'actions'
+      const passBtn = document.createElement('button')
+      passBtn.textContent = 'Guardar contraseña'
+      const editForm = document.getElementById('profileForm')
+      const wrap = document.createElement('div')
+      const lab1 = document.createElement('label')
+      lab1.textContent = 'Seguridad'
+      wrap.appendChild(lab1)
+      wrap.appendChild(passInputCurr)
+      wrap.appendChild(passInputNew)
+      passActions.appendChild(passBtn)
+      editForm.appendChild(wrap)
+      editForm.appendChild(passActions)
+      passBtn.addEventListener('click', async e => {
+        e.preventDefault()
+        const ok = await verifyAdminPassword(passInputCurr.value)
+        if (!ok) return alert('Contraseña actual incorrecta')
+        const newHash = await hash(passInputNew.value)
+        await setSetting('admin_hash', newHash)
+        passInputCurr.value = ''
+        passInputNew.value = ''
+        alert('Contraseña actualizada')
       })
       await render()
     }
