@@ -385,15 +385,27 @@
       return d.toLocaleString()
     }
     function clear(el) { while (el.firstChild) el.removeChild(el.firstChild) }
+    function pptEmbedSrc(u) {
+      try {
+        if (u && u.includes('docs.google.com/presentation/')) {
+          const m = u.match(/\/presentation\/d\/([^\/]+)/)
+          const id = m ? m[1] : null
+          if (id) return 'https://docs.google.com/presentation/d/' + id + '/embed?start=false&loop=false&delayms=3000'
+        }
+      } catch (e) {}
+      return 'https://view.officeapps.live.com/op/embed.aspx?src=' + encodeURIComponent(u)
+    }
     function updateAdminUI() {
       const badge = document.getElementById('modeBadge')
       const btn = document.getElementById('adminToggle')
       const pub = document.getElementById('publishSection')
       const profEdit = document.getElementById('profileEditSection')
+      const resEdit = document.getElementById('resourceSection')
       badge.textContent = adminMode ? 'Admin' : 'Visitante'
       btn.textContent = adminMode ? 'Salir admin' : 'Entrar admin'
       pub.style.display = adminMode ? 'block' : 'none'
       profEdit.style.display = adminMode ? 'block' : 'none'
+      if (resEdit) resEdit.style.display = adminMode ? 'block' : 'none'
     }
     async function renderProfile() {
       const p = await getProfile()
@@ -566,7 +578,7 @@
           const att = document.createElement('div')
           att.className = 'att'
           const iframe = document.createElement('iframe')
-          iframe.src = 'https://view.officeapps.live.com/op/embed.aspx?src=' + encodeURIComponent(p.pptUrl)
+          iframe.src = pptEmbedSrc(p.pptUrl)
           att.appendChild(iframe)
           const meta = document.createElement('div')
           meta.className = 'meta'
@@ -675,7 +687,7 @@
               const att = document.createElement('div')
               att.className = 'att'
               const iframe = document.createElement('iframe')
-              iframe.src = 'https://view.officeapps.live.com/op/embed.aspx?src=' + encodeURIComponent(r.pptUrl)
+              iframe.src = pptEmbedSrc(r.pptUrl)
               att.appendChild(iframe)
               const meta = document.createElement('div')
               meta.className = 'meta'
