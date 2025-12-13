@@ -44,6 +44,10 @@
     .modal .section-title { border-radius: 12px 12px 0 0; }
     .modal .content { padding: 20px; display: grid; gap: 12px; }
     .error { color: #ff8a8a; font-size: 12px; min-height: 16px; }
+    .filters { padding: 12px 20px; border-bottom: 1px solid #2a2d35; display: grid; gap: 10px; }
+    .chip { display: inline-flex; align-items: center; gap: 6px; border: 1px solid #2a2d35; border-radius: 999px; padding: 6px 10px; font-size: 12px; cursor: pointer; user-select: none; }
+    .chip.selected { background: #2a2d35; }
+    .chip .x { opacity: 0.7; }
     @media (max-width: 600px) {
       .wrap { padding: 12px; }
       .brand h1 { font-size: 18px; }
@@ -136,6 +140,17 @@
             <label for="desc">Descripción</label>
             <textarea id="desc" name="desc" placeholder="Notas, objetivos, resumen"></textarea>
           </div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
+            <div>
+              <label for="expiresAt">Fecha de caducidad</label>
+              <input id="expiresAt" type="datetime-local" placeholder="Opcional">
+            </div>
+            <div>
+              <label for="tags">Etiquetas</label>
+              <input id="tags" name="tags" type="text" placeholder="Ej.: Matemáticas, Tarea, Examen Próximo">
+              <div class="hint">Separe etiquetas por coma.</div>
+            </div>
+          </div>
           <div>
             <label for="files">Adjuntos</label>
             <input id="files" name="files" type="file" multiple accept="image/*,application/pdf">
@@ -152,9 +167,50 @@
           </div>
         </form>
       </section>
+      <section id="resourceSection" style="display:none;">
+        <div class="section-title">Añadir a Biblioteca</div>
+        <form id="resourceForm">
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
+            <div>
+              <label for="rs_course">Curso</label>
+              <input id="rs_course" type="text" placeholder="Ej.: 1º Bachillerato" required>
+            </div>
+            <div>
+              <label for="rs_unit">Unidad</label>
+              <input id="rs_unit" type="text" placeholder="Ej.: Unidad 3" required>
+            </div>
+          </div>
+          <div>
+            <label for="rs_title">Título</label>
+            <input id="rs_title" type="text" placeholder="Nombre del recurso" required>
+          </div>
+          <div>
+            <label for="rs_desc">Descripción</label>
+            <textarea id="rs_desc" placeholder="Detalles del recurso"></textarea>
+          </div>
+          <div>
+            <label for="rs_files">PDFs</label>
+            <input id="rs_files" type="file" multiple accept="application/pdf">
+            <div class="hint">Adjunta uno o varios PDFs.</div>
+          </div>
+          <div>
+            <label for="rs_ppt">Presentación PowerPoint (URL pública)</label>
+            <input id="rs_ppt" type="text" placeholder="Enlace público a .ppt/.pptx">
+          </div>
+          <div class="actions">
+            <button type="reset" class="secondary">Limpiar</button>
+            <button type="submit">Guardar en biblioteca</button>
+          </div>
+        </form>
+      </section>
       <section>
         <div class="section-title">Publicaciones</div>
+        <div id="tagFilterBar" class="filters"></div>
         <div id="postList" class="post-list"></div>
+      </section>
+      <section>
+        <div class="section-title">Biblioteca</div>
+        <div id="library" class="post-list"></div>
       </section>
     </main>
   </div>
@@ -177,9 +233,11 @@
   <script>
     let db
     let adminMode = false
+    let selectedTags = new Set()
+    let matchMode = 'all'
     function openDB() {
       return new Promise((resolve, reject) => {
-        const req = indexedDB.open('profesor_blog', 3)
+        const req = indexedDB.open('profesor_blog', 4)
         req.onupgradeneeded = e => {
           const d = e.target.result
           if (!d.objectStoreNames.contains('posts')) {
@@ -194,6 +252,11 @@
           }
           if (!d.objectStoreNames.contains('settings')) {
             d.createObjectStore('settings', { keyPath: 'key' })
+          }
+          if (!d.objectStoreNames.contains('resources')) {
+            const rs = d.createObjectStore('resources', { keyPath: 'id', autoIncrement: true })
+            rs.createIndex('course_unit', ['course','unit'])
+            rs.createIndex('createdAt', 'createdAt')
           }
         }
         req.onsuccess = () => resolve(req.result)
@@ -254,7 +317,26 @@
     }
     async function addPost(title, desc, fileIds) {
       const pptUrl = document.getElementById('pptUrl').value.trim()
-      return put('posts', { title, desc, attachments: fileIds, pptUrl: pptUrl || null, createdAt: Date.now() })
+      const tagsText = document.getElementById('tags').value.trim()
+      const tags = tagsText ? tagsText.split(',').map(t => t.trim()).filter(t => t) : []
+      const expRaw = document.getElementById('expiresAt').value
+      const expiresAt = expRaw ? new Date(expRaw).getTime() : null
+      return put('posts', { title, desc, tags, attachments: fileIds, pptUrl: pptUrl || null, createdAt: Date.now(), expiresAt })
+    }
+    async function addResource(course, unit, title, desc, pdfIds, pptUrl) {
+      return put('resources', { course, unit, title, desc, pdfs: pdfIds, pptUrl: pptUrl || null, createdAt: Date.now() })
+    }
+    async function listResources() {
+      const all = await getAll('resources')
+      all.sort((a,b) => a.course.localeCompare(b.course) || a.unit.localeCompare(b.unit) || b.createdAt - a.createdAt)
+      return all
+    }
+    async function removeResource(id) {
+      const r = await get('resources', id)
+      if (r && Array.isArray(r.pdfs)) {
+        for (const fid of r.pdfs) { try { await del('files', fid) } catch (e) {} }
+      }
+      await del('resources', id)
     }
     async function saveProfile(data) {
       return put('profile', Object.assign({ id: 'main' }, data))
@@ -345,10 +427,64 @@
       document.getElementById('pf_phone').value = p.phone || ''
       pf.reset
     }
+    function matchesTags(p) {
+      if (!selectedTags.size) return true
+      const ptags = Array.isArray(p.tags) ? p.tags : []
+      if (matchMode === 'all') {
+        for (const t of selectedTags) { if (!ptags.includes(t)) return false }
+        return true
+      } else {
+        for (const t of selectedTags) { if (ptags.includes(t)) return true }
+        return false
+      }
+    }
+    function renderTagChips(container, tags) {
+      if (!tags || !tags.length) return
+      const row = document.createElement('div')
+      for (const t of tags) {
+        const c = document.createElement('span')
+        c.className = 'chip'
+        c.textContent = t
+        c.addEventListener('click', () => { selectedTags.add(t); renderFilters(); render() })
+        row.appendChild(c)
+      }
+      container.appendChild(row)
+    }
+    function isExpired(p) { return p.expiresAt && Date.now() > p.expiresAt }
+    function renderFilters() {
+      const bar = document.getElementById('tagFilterBar')
+      bar.innerHTML = ''
+      const posts = bar._postsCache || []
+      const all = new Set()
+      for (const p of posts) { (p.tags || []).forEach(t => all.add(t)) }
+      const modeRow = document.createElement('div')
+      const modeBtn = document.createElement('button')
+      modeBtn.className = 'secondary'
+      modeBtn.textContent = matchMode === 'all' ? 'Coincidir todas (AND)' : 'Coincidir cualquiera (OR)'
+      modeBtn.addEventListener('click', () => { matchMode = matchMode === 'all' ? 'any' : 'all'; renderFilters(); render() })
+      const clearBtn = document.createElement('button')
+      clearBtn.textContent = 'Limpiar filtros'
+      clearBtn.addEventListener('click', () => { selectedTags.clear(); renderFilters(); render() })
+      modeRow.appendChild(modeBtn)
+      modeRow.appendChild(clearBtn)
+      bar.appendChild(modeRow)
+      const tagsRow = document.createElement('div')
+      for (const t of Array.from(all).sort()) {
+        const chip = document.createElement('span')
+        chip.className = 'chip' + (selectedTags.has(t) ? ' selected' : '')
+        chip.textContent = t
+        chip.addEventListener('click', () => { if (selectedTags.has(t)) { selectedTags.delete(t) } else { selectedTags.add(t) } renderFilters(); render() })
+        tagsRow.appendChild(chip)
+      }
+      bar.appendChild(tagsRow)
+    }
     async function render() {
       const listEl = document.getElementById('postList')
       clear(listEl)
       const posts = await listPosts()
+      const bar = document.getElementById('tagFilterBar')
+      bar._postsCache = posts
+      renderFilters()
       if (!posts.length) {
         const e = document.createElement('div')
         e.className = 'empty'
@@ -356,7 +492,7 @@
         listEl.appendChild(e)
         return
       }
-      for (const p of posts) {
+      for (const p of posts.filter(matchesTags).filter(p => !isExpired(p))) {
         const post = document.createElement('div')
         post.className = 'post'
         const head = document.createElement('div')
@@ -366,7 +502,8 @@
         title.textContent = p.title || 'Sin título'
         const date = document.createElement('div')
         date.className = 'post-date'
-        date.textContent = fmtDate(p.createdAt)
+        const expInfo = p.expiresAt ? ' · caduca: ' + new Date(p.expiresAt).toLocaleString() : ''
+        date.textContent = fmtDate(p.createdAt) + expInfo
         head.appendChild(title)
         head.appendChild(date)
         post.appendChild(head)
@@ -375,6 +512,11 @@
           d.className = 'post-desc'
           d.textContent = p.desc
           post.appendChild(d)
+        }
+        if (p.tags && p.tags.length) {
+          const tagsBox = document.createElement('div')
+          renderTagChips(tagsBox, p.tags)
+          post.appendChild(tagsBox)
         }
         const files = await getFiles(p.attachments)
         if (files.length) {
@@ -452,6 +594,119 @@
         listEl.appendChild(post)
       }
     }
+    async function renderLibrary() {
+      const libEl = document.getElementById('library')
+      clear(libEl)
+      const items = await listResources()
+      if (!items.length) {
+        const e = document.createElement('div')
+        e.className = 'empty'
+        e.textContent = 'Sin recursos en la biblioteca.'
+        libEl.appendChild(e)
+        return
+      }
+      const byCourse = new Map()
+      for (const it of items) {
+        const cuKey = it.course
+        if (!byCourse.has(cuKey)) byCourse.set(cuKey, new Map())
+        const units = byCourse.get(cuKey)
+        const uKey = it.unit
+        if (!units.has(uKey)) units.set(uKey, [])
+        units.get(uKey).push(it)
+      }
+      for (const [course, units] of byCourse.entries()) {
+        const courseBox = document.createElement('div')
+        courseBox.className = 'post'
+        const h = document.createElement('h2')
+        h.className = 'post-title'
+        h.textContent = course
+        courseBox.appendChild(h)
+        for (const [unit, arr] of units.entries()) {
+          const unitBox = document.createElement('div')
+          unitBox.className = 'post'
+          const uh = document.createElement('h3')
+          uh.className = 'post-title'
+          uh.textContent = unit
+          unitBox.appendChild(uh)
+          for (const r of arr) {
+            const resBox = document.createElement('div')
+            resBox.className = 'post'
+            const head = document.createElement('div')
+            head.className = 'post-header'
+            const t = document.createElement('h4')
+            t.className = 'post-title'
+            t.textContent = r.title
+            const d = document.createElement('div')
+            d.className = 'post-date'
+            d.textContent = fmtDate(r.createdAt)
+            head.appendChild(t)
+            head.appendChild(d)
+            resBox.appendChild(head)
+            if (r.desc) { const pd = document.createElement('p'); pd.className = 'post-desc'; pd.textContent = r.desc; resBox.appendChild(pd) }
+            if (r.pdfs && r.pdfs.length) {
+              const grid = document.createElement('div')
+              grid.className = 'attachments'
+              for (const fid of r.pdfs) {
+                const f = await get('files', fid)
+                if (f && f.type === 'application/pdf') {
+                  const url = URL.createObjectURL(f.blob)
+                  const att = document.createElement('div')
+                  att.className = 'att'
+                  const iframe = document.createElement('iframe')
+                  iframe.src = url
+                  att.appendChild(iframe)
+                  const meta = document.createElement('div')
+                  meta.className = 'meta'
+                  const name = document.createElement('div')
+                  name.textContent = f.name
+                  const a = document.createElement('a')
+                  a.href = url
+                  a.download = f.name
+                  a.textContent = 'Descargar PDF'
+                  meta.appendChild(name)
+                  meta.appendChild(a)
+                  att.appendChild(meta)
+                  grid.appendChild(att)
+                }
+              }
+              resBox.appendChild(grid)
+            }
+            if (r.pptUrl) {
+              const att = document.createElement('div')
+              att.className = 'att'
+              const iframe = document.createElement('iframe')
+              iframe.src = 'https://view.officeapps.live.com/op/embed.aspx?src=' + encodeURIComponent(r.pptUrl)
+              att.appendChild(iframe)
+              const meta = document.createElement('div')
+              meta.className = 'meta'
+              const name = document.createElement('div')
+              name.textContent = 'Presentación PowerPoint'
+              const a = document.createElement('a')
+              a.href = r.pptUrl
+              a.target = '_blank'
+              a.textContent = 'Abrir original'
+              meta.appendChild(name)
+              meta.appendChild(a)
+              att.appendChild(meta)
+              resBox.appendChild(att)
+            }
+            if (adminMode) {
+              const actions = document.createElement('div')
+              actions.className = 'actions'
+              const del = document.createElement('button')
+              del.className = 'secondary'
+              del.textContent = 'Eliminar recurso'
+              del.addEventListener('click', async () => { await removeResource(r.id); await renderLibrary() })
+              actions.appendChild(del)
+              resBox.appendChild(actions)
+            }
+            unitBox.appendChild(resBox)
+          }
+          courseBox.appendChild(unitBox)
+        }
+        libEl.appendChild(courseBox)
+      }
+    }
     async function init() {
       db = await openDB()
       await ensureAdminPassword()
@@ -481,7 +736,7 @@
           adminMode = false
           localStorage.setItem('adminMode','false')
           updateAdminUI()
-          render()
+          render(); renderLibrary()
         }
       })
       const form = document.getElementById('publishForm')
@@ -494,6 +749,20 @@
         await addPost(title, desc, ids)
         form.reset()
         await render()
+      })
+      const rsForm = document.getElementById('resourceForm')
+      rsForm.addEventListener('submit', async e => {
+        e.preventDefault()
+        const course = document.getElementById('rs_course').value.trim()
+        const unit = document.getElementById('rs_unit').value.trim()
+        const title = document.getElementById('rs_title').value.trim()
+        const desc = document.getElementById('rs_desc').value.trim()
+        const pdfs = Array.from(document.getElementById('rs_files').files || [])
+        const ids = pdfs.length ? await addFiles(pdfs) : []
+        const ppt = document.getElementById('rs_ppt').value.trim()
+        await addResource(course, unit, title, desc, ids, ppt)
+        rsForm.reset()
+        await renderLibrary()
       })
       const pf = document.getElementById('profileForm')
       pf.addEventListener('submit', async e => {
@@ -541,7 +810,7 @@
         passInputNew.value = ''
         alert('Contraseña actualizada')
       })
-      await render()
+      await render(); await renderLibrary()
     }
     window.addEventListener('DOMContentLoaded', init)
   </script>
